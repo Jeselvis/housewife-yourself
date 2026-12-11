@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Arm Sprite Editor</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0d0618; color: #f6ead8; font-family: 'Courier New', monospace; font-size: 13px; display: flex; gap: 0; height: 100vh; overflow: hidden; }
+
+  #stage {
+    position: relative;
+    width: 390px;
+    min-width: 390px;
+    height: 100vh;
+    background: repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0px,rgba(255,255,255,.025) 1px,transparent 1px,transparent 4px),#170a21;
+    overflow: hidden;
+    cursor: default;
+  }
+  #stage.pick-pivot-mode { cursor: crosshair !important; }
+  #stage.pick-pivot-mode * { pointer-events: none !important; }
+
+  /* Character reference boxes */
+  #char-portrait {
+    position: absolute;
+    border: 2px solid rgba(255,213,74,0.5);
+    background: rgba(255,213,74,0.08);
+    pointer-events: none;
+  }
+  #char-body {
+    position: absolute;
+    border: 2px solid rgba(255,111,177,0.5);
+    background: rgba(255,111,177,0.08);
+    pointer-events: none;
+  }
+  #char-center {
+    position: absolute;
+    width: 10px; height: 10px;
+    background: #ffd54a;
+    border-radius: 50%;
+    transform: translate(-50%,-50%);
+    pointer-events: none;
+  }
+
+  /* Arm sprite — draggable */
+  #arm-sprite {
+    position: absolute;
+    cursor: grab;
+    user-select: none;
+    transform-origin: 0% 100%;
+    border: 1px dashed rgba(94,230,214,0.6);
+  }
+  #arm-sprite:active { cursor: grabbing; }
+  #arm-sprite img { display: block; image-rendering: pixelated; width: 100%; height: 100%; }
+
+  /* Pivot marker */
+  #pivot {
+    position: absolute;
+    width: 16px; height: 16px;
+    background: #ff6fb1;
+    border: 2px solid #fff;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+    cursor: move;
+    z-index: 100;
+  }
+  #pivot::after {
+    content: '';
+    position: absolute;
+    top: 50%; left: 50%;
+    width: 40px; height: 1px;
+    background: rgba(255,111,177,0.6);
+    transform: translate(-50%,-50%);
+  }
+  #pivot::before {
+    content: '';
+    position: absolute;
+    top: 50%; left: 50%;
+    width: 1px; height: 40px;
+    background: rgba(255,111,177,0.6);
+    transform: translate(-50%,-50%);
+  }
+
+  /* Right panel */
+  #panel {
+    flex: 1;
+    padding: 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  h2 { color: #ffd54a; font-size: 14px; letter-spacing: 1px; }
+  h3 { color: #5ee6d6; font-size: 11px; margin-bottom: 6px; }
+
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  label { color: #c9b3d6; font-size: 11px; }
+
+  input[type=range] { width: 120px; accent-color: #ff6fb1; }
+  input[type=number] { width: 70px; background: #24112f; border: 1px solid #3a1a4d; color: #f6ead8; padding: 3px 6px; font-family: inherit; font-size: 12px; }
+
+  .sprite-btn {
+    padding: 5px 10px; border: 2px solid #3a1a4d; background: #24112f;
+    color: #c9b3d6; cursor: pointer; font-family: inherit; font-size: 11px;
+  }
+  .sprite-btn.active { border-color: #ffd54a; color: #ffd54a; }
+
+  #code-out {
+    background: #0d0618;
+    border: 1px solid #3a1a4d;
+    padding: 12px;
+    font-size: 11px;
+    line-height: 1.8;
+    color: #7dff9b;
+    white-space: pre;
+    overflow-x: auto;
+  }
+
+  button.copy-btn {
+    padding: 8px 16px; background: #ff6fb1; color: #170a21;
+    border: none; cursor: pointer; font-family: inherit; font-size: 12px; font-weight: bold;
+  }
+  button.copy-btn:hover { background: #ffd54a; }
+
+  .dim-label { font-size: 10px; color: #5ee6d6; }
+
+  .sep { border: none; border-top: 1px solid #3a1a4d; }
+
+  #rot-preview { font-size: 11px; color: #c9b3d6; }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="char-portrait"></div>
+  <div id="char-body"></div>
+  <div id="char-center"></div>
+  <div id="arm-sprite"><img id="arm-img" src="" alt="arm"></div>
+  <div id="pivot"></div>
+</div>
+
+<div id="panel">
+  <h2>ARM SPRITE EDITOR</h2>
+
+  <div>
+    <h3>SPRITE</h3>
+    <div class="row">
+      <button class="sprite-btn active" onclick="setSprite('raised')">RAISED</button>
+      <button class="sprite-btn" onclick="setSprite('mid')">MID</button>
+      <button class="sprite-btn" onclick="setSprite('finished')">FINISHED</button>
+    </div>
+  </div>
+
+  <hr class="sep">
+
+  <div>
+    <h3>CHARACTER SIZE</h3>
+    <div class="row">
+      <label>portraitSize</label>
+      <input type="number" id="portraitSize" value="171" min="80" max="250" oninput="recalc()">
+    </div>
+  </div>
+
+  <hr class="sep">
+
+  <div>
+    <h3>ARM SIZE</h3>
+    <div class="row">
+      <label>multiplier</label>
+      <input type="range" id="armMult" min="0.5" max="2.0" step="0.05" value="1.1" oninput="recalc(); document.getElementById('armMultVal').textContent=this.value">
+      <span id="armMultVal">1.1</span>
+    </div>
+    <div class="dim-label" id="arm-dims"></div>
+  </div>
+
+  <hr class="sep">
+
+  <div>
+    <h3>ROTATION (preview)</h3>
+    <div class="row">
+      <label>rotate°</label>
+      <input type="range" id="rotSlider" min="-180" max="180" step="1" value="0" oninput="updateRot()">
+      <span id="rotVal">0°</span>
+    </div>
+    <div id="rot-preview">Raised=0  Mid=55  Finished=95  (edit in code output)</div>
+  </div>
+
+  <hr class="sep">
+
+  <div>
+    <h3>PIVOT POINT <span style="color:#ff6fb1">●</span></h3>
+    <div class="row" style="margin-bottom:8px">
+      <button class="sprite-btn" id="pickPivotBtn" onclick="togglePickPivot()">🎯 PICK PIVOT</button>
+      <span style="font-size:10px;color:#c9b3d6">or drag pink dot</span>
+    </div>
+    <div class="row">
+      <label>stage X</label><span id="pivX" style="color:#ff6fb1">—</span>
+      <label>stage Y</label><span id="pivY" style="color:#ff6fb1">—</span>
+    </div>
+  </div>
+
+  <hr class="sep">
+
+  <div>
+    <h3>GENERATED CODE</h3>
+    <pre id="code-out"></pre>
+    <button class="copy-btn" onclick="copyCode()">COPY</button>
+  </div>
+
+  <div style="font-size:10px;color:#3a1a4d">
+    Drag arm div to position. Click stage to move pivot. Pivot = shoulder mount = transformOrigin.
+  </div>
+</div>
+
+<script>
+const SPRITES = {
+  raised:   'app/src/assets/enemy-arm-raised.png',
+  mid:      'app/src/assets/enemy-arm-mid.png',
+  finished: 'app/src/assets/enemy-arm-finished.png',
+}
+
+let currentSprite = 'raised'
+let armX = 200, armY = 200   // top-left of arm div on stage
+let pivotX = 220, pivotY = 350  // pivot point on stage
+let draggingArm = false, draggingPivot = false
+let pickPivotMode = false
+let dragOffX = 0, dragOffY = 0
+
+function togglePickPivot() {
+  pickPivotMode = !pickPivotMode
+  stage.classList.toggle('pick-pivot-mode', pickPivotMode)
+  document.getElementById('pickPivotBtn').classList.toggle('active', pickPivotMode)
+  document.getElementById('pickPivotBtn').textContent = pickPivotMode ? '✓ CLICK STAGE NOW' : '🎯 PICK PIVOT'
+}
+
+const stage = document.getElementById('stage')
+const armEl = document.getElementById('arm-sprite')
+const armImg = document.getElementById('arm-img')
+const pivEl = document.getElementById('pivot')
+const portrait = document.getElementById('char-portrait')
+const body = document.getElementById('char-body')
+const center = document.getElementById('char-center')
+
+function getPortraitSize() { return parseInt(document.getElementById('portraitSize').value) || 171 }
+function getArmMult() { return parseFloat(document.getElementById('armMult').value) || 1.1 }
+
+function recalc() {
+  const ps = getPortraitSize()
+  const bs = Math.round(ps * 0.62)
+  const ch = ps + bs
+  const armSize = Math.round(ps * getArmMult())
+  const stageW = 390
+  const stageH = stage.clientHeight
+  const cx = stageW / 2
+  const cy = stageH / 2
+
+  // Draw character reference boxes
+  portrait.style.left = (cx - ps/2) + 'px'
+  portrait.style.top  = (cy - ch/2) + 'px'
+  portrait.style.width = ps + 'px'
+  portrait.style.height = ps + 'px'
+
+  body.style.left = (cx - bs/2) + 'px'
+  body.style.top  = (cy - ch/2 + ps - 2) + 'px'
+  body.style.width = bs + 'px'
+  body.style.height = bs + 'px'
+
+  center.style.left = cx + 'px'
+  center.style.top  = cy + 'px'
+
+  // Update arm size
+  armEl.style.width = armSize + 'px'
+  armEl.style.height = armSize + 'px'
+
+  document.getElementById('arm-dims').textContent = `${armSize}×${armSize}px`
+
+  updatePivotDisplay()
+  updateCode()
+}
+
+function setSprite(name) {
+  currentSprite = name
+  armImg.src = SPRITES[name]
+  document.querySelectorAll('.sprite-btn').forEach(b => b.classList.remove('active'))
+  event.target.classList.add('active')
+}
+
+function updateRot() {
+  const rot = document.getElementById('rotSlider').value
+  document.getElementById('rotVal').textContent = rot + '°'
+  armEl.style.transform = `rotate(${rot}deg)`
+}
+
+function updateArmPos() {
+  armEl.style.left = armX + 'px'
+  armEl.style.top  = armY + 'px'
+}
+
+function updatePivotDisplay() {
+  document.getElementById('pivX').textContent = Math.round(pivotX)
+  document.getElementById('pivY').textContent = Math.round(pivotY)
+  pivEl.style.left = pivotX + 'px'
+  pivEl.style.top  = pivotY + 'px'
+  updateCode()
+}
+
+function updateCode() {
+  const ps = getPortraitSize()
+  const bs = Math.round(ps * 0.62)
+  const ch = ps + bs
+  const armMult = getArmMult()
+  const armSize = Math.round(ps * armMult)
+  const stageW = 390
+  const stageH = stage.clientHeight
+  const cx = stageW / 2
+  const cy = stageH / 2
+
+  // pivot offset from character center (cx, cy)
+  const pxOff = pivotX - cx   // positive = right of center
+  const pyOff = cy - pivotY   // positive = above center
+
+  // arm div top-left: pivot is at armDiv bottom-left (0% 100%)
+  // so arm div left = pivotX, arm div bottom = pivotY
+  // so arm div top = pivotY - armSize
+  const divLeft = pivotX
+  const divTop  = pivotY - armSize
+
+  // Express as multipliers of relevant sizes
+  const pxBodyMultiple  = (pxOff / bs).toFixed(4)
+  const pyFormula = `g.torso.y - charHeight/2 + portraitSize - 2 + bodySize * 2/16`
+
+  // Actual formula: mountX = torso.x + (pivotX - cx), mountY = torso.y - (cy - pivotY)
+  const mountXMult = (pxOff / ps).toFixed(4)
+  const mountYRaw  = pyOff   // pixels above center
+
+  // Decompose mountY into portrait/body terms for readability
+  // mountY_from_top = cy - pivotY → offset above center
+  // charHeight/2 - mountY = how far below char top the mount is
+  const fromCharTop = ch/2 - mountYRaw
+  const fromCharTopFrac = (fromCharTop / ch).toFixed(4)
+
+  document.getElementById('code-out').textContent =
+`// In Arena component:
+const armSize  = Math.round(portraitSize * ${armMult.toFixed(2)})
+const mountX = Math.round(g.torso.x ${pxOff >= 0 ? '+' : '-'} ${Math.abs(pxOff).toFixed(1)})
+//   = torso.x + portraitSize * ${mountXMult}
+const mountY = Math.round(g.torso.y ${mountYRaw >= 0 ? '-' : '+'} ${Math.abs(mountYRaw).toFixed(1)})
+//   (${mountYRaw >= 0 ? 'above' : 'below'} center by ${Math.abs(mountYRaw).toFixed(0)}px)
+
+// JSX (replace existing enemy arm div):
+<div style={{
+  position:'absolute',
+  left: \`calc(50% + \${mountX}px)\`,
+  top:  \`calc(50% + \${mountY - armSize}px)\`,
+  width: armSize, height: armSize,
+  transformOrigin: '0% 100%',
+  transform: \`rotate(\${rot}deg)\`,
+  ...
+}}>
+
+// Raw pivot stage coords: (${Math.round(pivotX)}, ${Math.round(pivotY)})
+// Stage center: (${Math.round(cx)}, ${Math.round(cy)})
+// Pivot offset from center: (+${pxOff.toFixed(1)}px right, +${mountYRaw.toFixed(1)}px above)`
+}
+
+function copyCode() {
+  navigator.clipboard.writeText(document.getElementById('code-out').textContent)
+    .then(() => { const b = document.querySelector('.copy-btn'); b.textContent = 'COPIED!'; setTimeout(() => b.textContent='COPY', 1500) })
+}
+
+// ── Drag arm ──
+armEl.addEventListener('mousedown', e => {
+  if (pickPivotMode) return
+  e.preventDefault()
+  e.stopPropagation()
+  draggingArm = true
+  dragOffX = e.clientX - armX
+  dragOffY = e.clientY - armY
+})
+
+// ── Drag pivot ──
+pivEl.addEventListener('mousedown', e => {
+  if (pickPivotMode) return
+  e.preventDefault()
+  e.stopPropagation()
+  draggingPivot = true
+})
+
+// ── Stage click: only sets pivot when in pick mode ──
+stage.addEventListener('click', e => {
+  if (!pickPivotMode) return
+  const r = stage.getBoundingClientRect()
+  pivotX = e.clientX - r.left
+  pivotY = e.clientY - r.top
+  updatePivotDisplay()
+  togglePickPivot()   // exit pick mode after one click
+})
+
+document.addEventListener('mousemove', e => {
+  if (draggingArm) {
+    armX = e.clientX - dragOffX
+    armY = e.clientY - dragOffY
+    updateArmPos()
+    updateCode()
+  }
+  if (draggingPivot) {
+    const r = stage.getBoundingClientRect()
+    pivotX = e.clientX - r.left
+    pivotY = e.clientY - r.top
+    updatePivotDisplay()
+  }
+})
+
+document.addEventListener('mouseup', () => {
+  draggingArm = false
+  draggingPivot = false
+})
+
+// Init
+armImg.src = SPRITES.raised
+armEl.style.left = armX + 'px'
+armEl.style.top  = armY + 'px'
+pivEl.style.left = pivotX + 'px'
+pivEl.style.top  = pivotY + 'px'
+recalc()
+</script>
+</body>
+</html>

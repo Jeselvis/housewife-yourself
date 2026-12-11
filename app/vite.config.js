@@ -5,7 +5,7 @@ import { resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const __dir = dirname(fileURLToPath(import.meta.url))
-// Load parent-directory .env so MAGICA_API_KEY / GEMINI_API_KEY reach the middleware.
+// Load parent-directory .env so API keys reach the middleware.
 loadEnv({ path: resolve(__dir, '../.env'), override: false })
 
 export default defineConfig({
@@ -28,10 +28,14 @@ export default defineConfig({
               const { handleSceneRequest } = await import('../functions/api/scene.mjs')
               const data = JSON.parse(body)
               const result = await handleSceneRequest(data, {
-                magicaKey: process.env.MAGICA_API_KEY,
-                geminiKey:  process.env.GEMINI_API_KEY,
-                provider:   process.env.SCENE_PROVIDER ?? 'magica',
-                model:      process.env.SCENE_MODEL,
+                magicaKey:         process.env.MAGICA_API_KEY,
+                geminiKey:         process.env.GEMINI_API_KEY,
+                edenKey:           process.env.EDEN_AI_KEY,
+                provider:          process.env.SCENE_PROVIDER ?? 'eden',
+                model:             process.env.SCENE_MODEL,
+                langfusePublicKey: process.env.LANGFUSE_PUBLIC_KEY,
+                langfuseSecretKey: process.env.LANGFUSE_SECRET_KEY,
+                langfuseBaseUrl:   process.env.LANGFUSE_BASE_URL,
               })
               if (result.status) res.statusCode = result.status
               res.end(JSON.stringify(result))

@@ -22,6 +22,8 @@ const INVENTORY_CAP      = 8
 const DEFAULT_GEMINI_MODEL = 'gemini-3.8-flash'
 const DEFAULT_MAGICA_MODEL = 'openai/gpt-5.6-terra'
 const MAGICA_BASE_URL      = 'https://inference.magica.com/v1'
+const EDEN_BASE_URL        = 'https://api.edenai.run/v3'
+const DEFAULT_EDEN_MODEL   = 'anthropic/claude-haiku-4-5'
 const MAX_OUTPUT_TOKENS    = 600
 const PROVIDER_TIMEOUT_MS  = 29000
 
@@ -99,7 +101,7 @@ function sanitizeGeneratedScene(scene, adv) {
         const step = adv.stats[key].maxStep ?? Infinity
         delta[key] = Math.max(-step, Math.min(step, val))
       }
-      const set  = (c.set ?? []).filter(f => approved.has(f))
+      const set  = (Array.isArray(c.set) ? c.set : []).filter(f => approved.has(f))
       const give = sanitizeGive(c.give, adv)
       const out  = { text: c.text, next: c.next, delta }
       if (set.length)  out.set  = set
@@ -159,6 +161,7 @@ RULES
 - Never exceed a character's spice ceiling.
 - next is ONLY "generate" or "END". Never invent scene ids.
 - choices[].delta keys must only be from STATS.
+- SLAP FIGHT: When tension is high OR just to shake things up, ONE choice may include "slapfight": "Character Name" (exact cast name) instead of a delta. That choice launches the mini-game. Use it to surprise the player — not every beat, but don't save it for a perfect moment either. A slap fight mid-brunch is exactly on brand.
 - NEVER use real people, real brands, real shows, slurs, explicit content, or real tragedies as punchlines.
 
 CAST
@@ -178,13 +181,17 @@ If PLAYER IS USING an item: the NPC must react to it directly. Add "consumed": t
 }
 
 function buildUserMessage(req) {
-  const { stats, flags, inventory, memory, recentBeats, lastScene, choice, beat, actGoal, itemUse } = req
+  const { stats, flags, inventory, memory, recentBeats, lastScene, choice, beat, actGoal, itemUse, slapHistory } = req
   const statStr = Object.entries(stats).map(([k, v]) => `${k}=${v}`).join(', ')
+  const slapStr = slapHistory && Object.keys(slapHistory).length
+    ? Object.entries(slapHistory).map(([n, o]) => `${n}: player ${o}`).join(', ')
+    : null
   return [
     `Beat: ${beat}`,
     actGoal ? `Act goal: ${actGoal}` : '',
     `Stats: ${statStr}`,
     `Active flags: ${flags.length ? flags.join(', ') : 'none'}`,
+    slapStr ? `Slap fight history: ${slapStr}` : '',
     inventory?.length ? `Inventory: ${inventory.map(i => typeof i === 'string' ? i : i.label).join(', ')}` : '',
     memory.length ? `Cast remembers: ${memory.slice(-8).join(' | ')}` : '',
     recentBeats?.length ? `Recent beats (don't repeat): ${recentBeats.slice(-4).join(' | ')}` : '',
@@ -192,6 +199,53 @@ function buildUserMessage(req) {
     itemUse ? `PLAYER IS USING: "${itemUse.label}" — react to this directly.` : `Player chose: "${choice?.text}"`,
     choice?.hint ? `Hint: ${choice.hint}` : '',
   ].filter(Boolean).join('\n')
+}
+
+// ── Langfuse tracing (fire-and-forget) ───────────────────────────────────────
+
+function sendLangfuseTrace(keys, { input, output, model, startTime, endTime, attempt, success, errorMsg }) {
+  if (!keys.langfuseSecretKey || !keys.langfusePublicKey) return
+  const baseUrl = keys.langfuseBaseUrl ?? 'https://cloud.langfuse.com'
+  const auth = btoa(`${keys.langfusePublicKey}:${keys.langfuseSecretKey}`)
+  const traceId = crypto.randomUUID()
+  const batch = [
+    {
+      type: 'trace-create',
+      id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      body: {
+        id: traceId,
+        name: 'scene-generation',
+        input,
+        output: success ? output : undefined,
+        metadata: { attempt, success, error: errorMsg },
+        tags: [success ? 'ok' : 'error'],
+      },
+    },
+    {
+      type: 'generation-create',
+      id: crypto.randomUUID(),
+      timestamp: new Date().toISOString(),
+      body: {
+        id: crypto.randomUUID(),
+        traceId,
+        name: 'llm-call',
+        model: model ?? 'unknown',
+        input,
+        output: success ? output : undefined,
+        startTime: startTime.toISOString(),
+        endTime: endTime.toISOString(),
+        level: success ? 'DEFAULT' : 'ERROR',
+        statusMessage: errorMsg,
+        metadata: { attempt },
+      },
+    },
+  ]
+  fetch(`${baseUrl}/api/public/ingestion`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Basic ${auth}` },
+    body: JSON.stringify({ batch }),
+  }).catch(() => {})
 }
 
 // ── provider calls ────────────────────────────────────────────────────────────
@@ -238,9 +292,35 @@ async function callGemini(systemPrompt, userMessage, { key, model = DEFAULT_GEMI
   return text
 }
 
+async function callEdenAI(systemPrompt, userMessage, { key, model = DEFAULT_EDEN_MODEL }) {
+  const res = await fetch(`${EDEN_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: userMessage },
+      ],
+      response_format: { type: 'json_object' },
+      max_tokens: MAX_OUTPUT_TOKENS,
+      temperature: 0.9,
+    }),
+    signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS),
+  })
+  if (!res.ok) throw new Error(`EdenAI HTTP ${res.status}: ${await res.text()}`)
+  const data = await res.json()
+  const text = data.choices?.[0]?.message?.content
+  if (!text) throw new Error('Empty response from EdenAI')
+  return text
+}
+
 function callProvider(systemPrompt, userMessage, keys) {
   if (keys.geminiKey && keys.provider === 'gemini') {
     return callGemini(systemPrompt, userMessage, { key: keys.geminiKey, model: keys.model })
+  }
+  if (keys.edenKey) {
+    return callEdenAI(systemPrompt, userMessage, { key: keys.edenKey, model: keys.model ?? DEFAULT_EDEN_MODEL })
   }
   return callMagica(systemPrompt, userMessage, { key: keys.magicaKey, model: keys.model })
 }
@@ -255,7 +335,32 @@ async function tryGenerate(adventure, cast, systemPrompt, userMessage, keys, att
   console.log('[scene] system prompt:', prompt.slice(0, 300))
   console.log('[scene] user message:', userMessage)
 
-  const rawText = await callProvider(prompt, userMessage, keys)
+  const startTime = new Date()
+  let rawText
+  try {
+    rawText = await callProvider(prompt, userMessage, keys)
+  } catch (err) {
+    sendLangfuseTrace(keys, {
+      input: { systemPrompt: prompt.slice(0, 1000), userMessage },
+      output: null,
+      model: keys.model,
+      startTime,
+      endTime: new Date(),
+      attempt,
+      success: false,
+      errorMsg: err?.message ?? String(err),
+    })
+    throw err
+  }
+  sendLangfuseTrace(keys, {
+    input: { systemPrompt: prompt.slice(0, 1000), userMessage },
+    output: rawText.slice(0, 2000),
+    model: keys.model,
+    startTime,
+    endTime: new Date(),
+    attempt,
+    success: true,
+  })
   console.log('[scene] raw response:', rawText.slice(0, 800))
 
   // Some models wrap JSON in markdown code fences despite response_format: json_object
@@ -291,10 +396,14 @@ export async function onRequestPost(context) {
     })
   }
   const keys = {
-    geminiKey: env.GEMINI_API_KEY,
-    magicaKey: env.MAGICA_API_KEY,
-    provider:  env.SCENE_PROVIDER ?? 'gemini',
-    model:     env.SCENE_MODEL,
+    geminiKey:          env.GEMINI_API_KEY,
+    magicaKey:          env.MAGICA_API_KEY,
+    edenKey:            env.EDEN_AI_KEY,
+    provider:           env.SCENE_PROVIDER ?? 'eden',
+    model:              env.SCENE_MODEL,
+    langfusePublicKey:  env.LANGFUSE_PUBLIC_KEY,
+    langfuseSecretKey:  env.LANGFUSE_SECRET_KEY,
+    langfuseBaseUrl:    env.LANGFUSE_BASE_URL,
   }
   const result = await handleSceneRequest(body, keys)
   return new Response(JSON.stringify(result), {

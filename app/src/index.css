@@ -100,6 +100,36 @@ button { font-family: inherit; cursor: pointer; }
   font-size: 22px;
 }
 
+@keyframes warnPulse {
+  from { opacity: 0.4; box-shadow: none; }
+  to   { opacity: 1;   box-shadow: 0 0 10px #ff6fb1; }
+}
+
+/* Player arm: pivot center-bottom. 0° = straight up. +° = CW = NE (cocked). -° = CCW = NW.
+   Arc: +45° (NE, cocked) → -45° (NW, follow-through). Sprite switches just after 0°. */
+@keyframes armSwing {
+  0%   { transform: rotate(45deg)  scaleX(1);    }   /* fully cocked NE */
+  38%  { transform: rotate(0deg)   scaleX(1.06); }   /* vertical — palm takes over just after */
+  68%  { transform: rotate(-65deg) scaleX(1);    }   /* through enemy center-mass NW */
+  100% { transform: rotate(20deg)  scaleX(1);    }   /* return to idle */
+}
+.arm-swing { animation: armSwing 0.6s cubic-bezier(0.22, 0.61, 0.36, 1) forwards; }
+
+/* Hand flip: instant hard cut back→palm at 30% (~+10° NE in swing arc). No crossfade. */
+.arm-layer-palm { opacity: 0; }
+@keyframes armBackFade {
+  0%, 29%  { opacity: 1; }
+  30%, 100% { opacity: 0; }
+}
+@keyframes armPalmFade {
+  0%, 29%  { opacity: 0; }
+  30%, 100% { opacity: 1; }
+}
+.arm-swing .arm-layer-back { animation: armBackFade 0.6s cubic-bezier(0.22, 0.61, 0.36, 1) forwards; }
+.arm-swing .arm-layer-palm { animation: armPalmFade 0.6s cubic-bezier(0.22, 0.61, 0.36, 1) forwards; }
+
+/* Enemy arm uses same keyframe; parent scaleX(-1) mirror sweeps it toward player */
+
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }

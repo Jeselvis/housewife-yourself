@@ -12,6 +12,7 @@ import itemLayers from '../../src/portrait/item-layers.json'
 import lakeSparkleCast from '../../cast/lake-sparkle.json'
 import briarwoodCast from '../../cast/briarwood.json'
 import lakewoodCast from '../../cast/lakewood.json'
+import SlapFight from './SlapFight.jsx'
 
 const _adventureMods = import.meta.glob('../../adventures/*.json', { eager: true })
 const ADVENTURES = Object.values(_adventureMods)
@@ -22,13 +23,22 @@ const ADVENTURES = Object.values(_adventureMods)
     return sb - sa
   })
 const CASTS = { 'lake-sparkle': lakeSparkleCast, briarwood: briarwoodCast, lakewood: lakewoodCast }
-const SAVE_KEY         = 'lsa'
-const AUTH_KEY         = 'lsa-auth'
-const GLOBAL_FLAGS_KEY = 'lsa_global_flags'
-const GLOBAL_ITEMS_KEY = 'lsa_global_items'
+const SAVE_KEY          = 'lsa'
+const AUTH_KEY          = 'lsa-auth'
+const GLOBAL_FLAGS_KEY  = 'lsa_global_flags'
+const GLOBAL_ITEMS_KEY  = 'lsa_global_items'
+const SLAP_HISTORY_KEY  = 'lsa_slapfights'
 
 function readGlobalFlags() {
   try { return JSON.parse(localStorage.getItem(GLOBAL_FLAGS_KEY)) ?? [] } catch { return [] }
+}
+function readSlapHistory() {
+  try { return JSON.parse(localStorage.getItem(SLAP_HISTORY_KEY)) ?? {} } catch { return {} }
+}
+function writeSlapResult(charName, outcome) {
+  const h = readSlapHistory()
+  h[charName] = outcome
+  localStorage.setItem(SLAP_HISTORY_KEY, JSON.stringify(h))
 }
 function readGlobalItems() {
   try { return JSON.parse(localStorage.getItem(GLOBAL_ITEMS_KEY)) ?? [] } catch { return [] }
@@ -525,6 +535,7 @@ function EndingScreen({ ending, adventure, onRestart, onGoToSelect }) {
 async function fetchScene(adventure, gameState, lastScene, choice, newState, authHeader, itemUse = null) {
   const recentBeats = gameState.history.slice(-4).map((h) => `You: "${h.text}"`)
   const act = currentAct(adventure, newState)
+  const slapHistory = readSlapHistory()
   const body = {
     adventureId: adventure.id,
     spice:       gameState.spice,
@@ -538,6 +549,7 @@ async function fetchScene(adventure, gameState, lastScene, choice, newState, aut
     beat:        newState.beat,
     actGoal:     act?.goal ?? null,
     itemUse:     itemUse ?? null,
+    slapHistory: Object.keys(slapHistory).length ? slapHistory : undefined,
   }
   const headers = { 'Content-Type': 'application/json' }
   if (authHeader) headers['Authorization'] = authHeader
@@ -561,6 +573,7 @@ export default function App() {
     try { return JSON.parse(localStorage.getItem(AUTH_KEY)) } catch { return null }
   })
   const [showLogin, setShowLogin]       = useState(false)
+  const [slapFightTarget, setSlapFightTarget] = useState(null) // {charName, charDef} | null
   const fetchIdRef         = useRef(0)
   const pendingAdvIdx      = useRef(null)
 
@@ -589,6 +602,15 @@ export default function App() {
   const handleChoice = useCallback(async (idx) => {
     if (loading) return
     const lastScene = resolveScene(adventure, gameState)
+    // Check if the LLM embedded a slapfight action in this choice
+    const rawChoice = visibleChoices(lastScene, gameState)[idx]
+    if (rawChoice?.slapfight) {
+      const charName = typeof rawChoice.slapfight === 'string' ? rawChoice.slapfight : lastScene.speaker
+      const cast_ = CASTS[adventure?.cast] ?? lakeSparkleCast
+      const castEntries = Object.entries(cast_.characters)
+      setSlapFightTarget({ charName, charDef: cast_.characters[charName] ?? null, castEntries })
+      return
+    }
     const result = choose(adventure, gameState, idx)
     if (result.status === 'scene') {
       setGameState(result.state)
@@ -862,6 +884,20 @@ export default function App() {
           EPISODES
         </button>
       </div>
+
+      {/* ── slap fight overlay ── */}
+      {slapFightTarget && (
+        <div style={{ position: 'fixed', inset: 0, zIndex: 1000 }}>
+          <SlapFight
+            initialChar={slapFightTarget.charName}
+            castChars={slapFightTarget.castEntries}
+            onBack={(outcome, charName) => {
+              if (outcome && outcome !== 'quit' && charName) writeSlapResult(charName, outcome)
+              setSlapFightTarget(null)
+            }}
+          />
+        </div>
+      )}
 
     </div>
   )

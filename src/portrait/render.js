@@ -7,11 +7,12 @@
 export const MOODS = ['neutral', 'surprised', 'angry', 'smug'];
 export const FX = ['wine', 'souffle', 'horns', 'sparkle'];
 
-export function portraitRects(layers, look, { mood = 'neutral', fx = [], confessional = false } = {}) {
+export function portraitRects(layers, look, { mood = 'neutral', fx = [], confessional = false, damage = 'none' } = {}) {
   const base = layers.bases[look.style] ?? layers.bases[layers.defaultStyle];
   const rects = [...base, ...(layers.moods[mood] ?? [])];
   if (confessional) rects.push(...(layers.confessional_outfit ?? []));
   for (const f of fx) rects.push(...(layers.fx[f] ?? []));
+  if (damage !== 'none') rects.push(...(layers.damage?.[damage] ?? []));
   return rects.map(([x, y, w, h, fill]) => [x, y, w, h, fill.startsWith('$') ? look[fill.slice(1)] : fill]);
 }
 
@@ -37,8 +38,8 @@ export function renderMouthOpenSVG(layers, look, size = 96) {
     `</svg>`;
 }
 
-export function renderPortraitSVG(layers, look, { mood = 'neutral', fx = [], size = 96, label = '', confessional = false } = {}) {
-  const body = portraitRects(layers, look, { mood, fx, confessional })
+export function renderPortraitSVG(layers, look, { mood = 'neutral', fx = [], size = 96, label = '', confessional = false, damage = 'none' } = {}) {
+  const body = portraitRects(layers, look, { mood, fx, confessional, damage })
     .map(([x, y, w, h, fill]) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${fill}"/>`)
     .join('');
   const a11y = label ? `role="img" aria-label="${label.replace(/"/g, '&quot;')}"` : 'aria-hidden="true"';

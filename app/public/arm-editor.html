@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Arm Sprite Editor</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #0d0618; color: #f6ead8; font-family: 'Courier New', monospace; font-size: 13px; display: flex; height: 100vh; overflow: hidden; }
+
+  #stage {
+    position: relative;
+    width: 390px; min-width: 390px; height: 100vh;
+    background: repeating-linear-gradient(0deg,rgba(255,255,255,.025) 0px,rgba(255,255,255,.025) 1px,transparent 1px,transparent 4px),#170a21;
+    overflow: hidden;
+    cursor: default;
+  }
+  #stage.mark-mode { cursor: crosshair !important; }
+  #stage.mark-mode #arm-sprite { cursor: crosshair !important; pointer-events: all !important; }
+
+  #char-portrait { position:absolute; border:2px solid rgba(255,213,74,0.5); background:rgba(255,213,74,0.07); pointer-events:none; }
+  #char-body     { position:absolute; border:2px solid rgba(255,111,177,0.4); background:rgba(255,111,177,0.07); pointer-events:none; }
+  /* Right shoulder marker — exact BODY_RECTS position */
+  #shoulder-mark {
+    position:absolute; width:14px; height:14px;
+    border:2px solid #ffd54a; border-radius:50%;
+    transform:translate(-50%,-50%); pointer-events:none; z-index:10;
+  }
+  #shoulder-mark::before { content:''; position:absolute; top:50%; left:-10px; width:30px; height:1px; background:#ffd54a; }
+  #shoulder-mark::after  { content:''; position:absolute; left:50%; top:-10px; width:1px; height:30px; background:#ffd54a; }
+
+  #arm-sprite {
+    position:absolute; cursor:grab; user-select:none;
+    border: 1px dashed rgba(94,230,214,0.5);
+  }
+  #arm-sprite:active { cursor:grabbing; }
+  #arm-sprite img { display:block; image-rendering:pixelated; width:100%; height:100%; pointer-events:none; }
+
+  /* Shoulder anchor marker ON the sprite */
+  #anchor-mark {
+    position:absolute; width:12px; height:12px;
+    background:#ff6fb1; border:2px solid #fff; border-radius:50%;
+    transform:translate(-50%,-50%); pointer-events:none; z-index:20;
+    display:none;
+  }
+
+  #panel { flex:1; padding:16px; overflow-y:auto; display:flex; flex-direction:column; gap:12px; }
+  h2 { color:#ffd54a; font-size:14px; }
+  h3 { color:#5ee6d6; font-size:11px; margin-bottom:4px; }
+  label { color:#c9b3d6; font-size:11px; }
+  input[type=range] { width:120px; accent-color:#ff6fb1; }
+  input[type=number] { width:70px; background:#24112f; border:1px solid #3a1a4d; color:#f6ead8; padding:3px 6px; font-family:inherit; font-size:12px; }
+  .row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .sep { border:none; border-top:1px solid #3a1a4d; }
+  .btn { padding:5px 10px; border:2px solid #3a1a4d; background:#24112f; color:#c9b3d6; cursor:pointer; font-family:inherit; font-size:11px; }
+  .btn.active { border-color:#ffd54a; color:#ffd54a; }
+  .copy-btn { padding:8px 16px; background:#ff6fb1; color:#170a21; border:none; cursor:pointer; font-family:inherit; font-size:12px; font-weight:bold; }
+  .copy-btn:hover { background:#ffd54a; }
+  #code-out { background:#0d0618; border:1px solid #3a1a4d; padding:10px; font-size:10px; line-height:1.7; color:#7dff9b; white-space:pre; overflow-x:auto; }
+  .hint { font-size:10px; color:#5ee6d6; line-height:1.5; }
+  .anchor-val { color:#ff6fb1; }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="char-portrait"></div>
+  <div id="char-body"></div>
+  <div id="shoulder-mark"></div>
+  <div id="arm-sprite">
+    <img id="arm-img" src="" alt="arm">
+    <div id="anchor-mark"></div>
+  </div>
+</div>
+
+<div id="panel">
+  <h2>ARM ANCHOR EDITOR</h2>
+  <p class="hint">1. Drag arm to roughly the right shoulder<br>2. Click MARK SHOULDER, then click where the shoulder/wrist connects on the sprite<br>3. See anchor fraction + copy code</p>
+
+  <div>
+    <h3>SPRITE</h3>
+    <div class="row">
+      <button class="btn active" onclick="setSprite('raised',this)">RAISED</button>
+      <button class="btn" onclick="setSprite('mid',this)">MID</button>
+      <button class="btn" onclick="setSprite('finished',this)">FINISHED</button>
+    </div>
+  </div>
+
+  <hr class="sep">
+
+  <div>
+    <h3>CHARACTER SIZE</h3>
+    <div class="row">
+      <label>portraitSize</label>
+      <input type="number" id="portraitSize" value="171" min="80" max="250" oninput="recalc()">
+      <label style="margin-left:8px">armMult</label>
+      <input type="range" id="armMult" min="0.5" max="2.0" step="0.05" value="1.1" oninput="recalc();document.getElementById('armMultVal').textContent=this.value">
+      <span id="armMultVal">1.1</span>
+    </div>
+  </div>
+
+  <hr class="sep">
+
+  <div>
+    <h3>SHOULDER ANCHOR <span style="color:#ff6fb1">●</span> ON SPRITE</h3>
+    <p class="hint" style="margin-bottom:8px">The <span style="color:#ffd54a">gold crosshair</span> = character's right shoulder (from BODY_RECTS). Mark where that point is on the sprite.</p>
+    <div class="row" style="margin-bottom:8px">
+      <button class="btn" id="markBtn" onclick="toggleMarkMode()">🎯 MARK SHOULDER</button>
+    </div>
+    <div class="row">
+      <label>anchor fX</label><span class="anchor-val" id="ancFX">—</span>
+      <label style="margin-left:8px">fY</label><span class="anchor-val" id="ancFY">—</span>
+    </div>
+  </div>
+
+  <hr class="sep">
+
+  <div>
+    <h3>ALL ANCHORS (all sprites)</h3>
+    <div id="all-anchors" style="font-size:10px;color:#c9b3d6;line-height:1.8"></div>
+  </div>
+
+  <hr class="sep">
+
+  <div>
+    <h3>GENERATED CODE</h3>
+    <pre id="code-out"></pre>
+    <button class="copy-btn" onclick="copyCode()">COPY</button>
+  </div>
+</div>
+
+<script>
+const SPRITES = {
+  raised:   '/sprites/enemy-arm-raised.png',
+  mid:      '/sprites/enemy-arm-mid.png',
+  finished: '/sprites/enemy-arm-finished.png',
+}
+
+// Per-sprite anchor fractions [fX, fY] — fraction within sprite image where shoulder pixel is
+const anchors = {
+  raised:   [0.249, 0.814],
+  mid:      [0.240, 0.780],
+  finished: [0.324, 0.704],
+}
+
+let currentSprite = 'raised'
+let armX = 160, armY = 180
+let draggingArm = false, markMode = false
+let dragOffX = 0, dragOffY = 0
+
+const stage      = document.getElementById('stage')
+const armEl      = document.getElementById('arm-sprite')
+const armImg     = document.getElementById('arm-img')
+const anchorMark = document.getElementById('anchor-mark')
+const shoulderMk = document.getElementById('shoulder-mark')
+
+function getPs()  { return parseInt(document.getElementById('portraitSize').value) || 171 }
+function getMult(){ return parseFloat(document.getElementById('armMult').value) || 1.1 }
+
+function charGeom() {
+  const ps = getPs(), bs = Math.round(ps * 0.62), ch = ps + bs
+  const stageH = stage.clientHeight
+  const cx = 195, cy = stageH / 2
+  // Right shoulder = BODY_RECTS x=13/16, y=2/16 of bodySize
+  const sx = cx - bs/2 + bs * 13/16
+  const sy = cy - ch/2 + ps - 2 + bs * 2/16
+  return { ps, bs, ch, cx, cy, sx, sy }
+}
+
+function recalc() {
+  const { ps, bs, ch, cx, cy, sx, sy } = charGeom()
+  const armSize = Math.round(ps * getMult())
+
+  document.getElementById('char-portrait').style.cssText =
+    `left:${cx-ps/2}px;top:${cy-ch/2}px;width:${ps}px;height:${ps}px`
+  document.getElementById('char-body').style.cssText =
+    `left:${cx-bs/2}px;top:${cy-ch/2+ps-2}px;width:${bs}px;height:${bs}px`
+
+  shoulderMk.style.left = sx + 'px'
+  shoulderMk.style.top  = sy + 'px'
+
+  armEl.style.width  = armSize + 'px'
+  armEl.style.height = armSize + 'px'
+
+  updateAnchorMark()
+  updateCode()
+}
+
+function updateAnchorMark() {
+  const armSize = Math.round(getPs() * getMult())
+  const [fX, fY] = anchors[currentSprite] ?? [0.25, 0.80]
+  anchorMark.style.left    = (fX * armSize) + 'px'
+  anchorMark.style.top     = (fY * armSize) + 'px'
+  anchorMark.style.display = 'block'
+  document.getElementById('ancFX').textContent = fX.toFixed(3)
+  document.getElementById('ancFY').textContent = fY.toFixed(3)
+  updateAllAnchors()
+}
+
+function updateAllAnchors() {
+  const lines = Object.entries(anchors).map(([k,[x,y]]) =>
+    `${k.padEnd(8)}: fX=${x.toFixed(3)}  fY=${y.toFixed(3)}`
+  ).join('\n')
+  document.getElementById('all-anchors').textContent = lines
+}
+
+function updateCode() {
+  const mult = getMult()
+  const a = anchors
+  document.getElementById('code-out').textContent =
+`const eArmSize = Math.round(portraitSize * ${mult.toFixed(2)})
+const eShoulderX = g.torso.x + bodySize * 5/16
+const eShoulderY = g.torso.y - charHeight/2 + portraitSize - 2 + bodySize * 2/16
+const eArmAnchors = {
+  raised:   [${a.raised[0].toFixed(3)}, ${a.raised[1].toFixed(3)}],
+  mid:      [${a.mid[0].toFixed(3)}, ${a.mid[1].toFixed(3)}],
+  finished: [${a.finished[0].toFixed(3)}, ${a.finished[1].toFixed(3)}],
+}
+const [eAncX, eAncY] = eArmAnchors[g.enemyArmPhase] ?? [0.25, 0.80]
+const eArmLeft = Math.round(eShoulderX - eArmSize * eAncX)
+const eArmTop  = Math.round(eShoulderY - eArmSize * eAncY)`
+}
+
+function setSprite(name, btn) {
+  currentSprite = name
+  armImg.src = SPRITES[name]
+  document.querySelectorAll('.btn').forEach(b => { if(['raised','mid','finished'].some(s=>b.textContent.toLowerCase()===s)) b.classList.remove('active') })
+  if(btn) btn.classList.add('active')
+  updateAnchorMark()
+  updateCode()
+}
+
+function toggleMarkMode() {
+  markMode = !markMode
+  stage.classList.toggle('mark-mode', markMode)
+  document.getElementById('markBtn').classList.toggle('active', markMode)
+  document.getElementById('markBtn').textContent = markMode ? '✓ CLICK ON SPRITE SHOULDER' : '🎯 MARK SHOULDER'
+}
+
+function copyCode() {
+  navigator.clipboard.writeText(document.getElementById('code-out').textContent)
+    .then(() => { const b = document.querySelector('.copy-btn'); b.textContent='COPIED!'; setTimeout(()=>b.textContent='COPY',1500) })
+}
+
+// Drag arm
+armEl.addEventListener('mousedown', e => {
+  if (markMode) return
+  e.preventDefault(); e.stopPropagation()
+  draggingArm = true
+  dragOffX = e.clientX - armX
+  dragOffY = e.clientY - armY
+})
+
+// Click on stage in mark mode → find click position within the arm sprite, set anchor fraction
+stage.addEventListener('click', e => {
+  if (!markMode) return
+  const sr = stage.getBoundingClientRect()
+  const clickX = e.clientX - sr.left
+  const clickY = e.clientY - sr.top
+  const armSize = Math.round(getPs() * getMult())
+  // Click position relative to arm div
+  const relX = clickX - armX
+  const relY = clickY - armY
+  if (relX >= 0 && relX <= armSize && relY >= 0 && relY <= armSize) {
+    const fX = relX / armSize
+    const fY = relY / armSize
+    anchors[currentSprite] = [parseFloat(fX.toFixed(3)), parseFloat(fY.toFixed(3))]
+    updateAnchorMark()
+    updateCode()
+  }
+  toggleMarkMode()
+})
+
+document.addEventListener('mousemove', e => {
+  if (!draggingArm) return
+  armX = e.clientX - dragOffX
+  armY = e.clientY - dragOffY
+  armEl.style.left = armX + 'px'
+  armEl.style.top  = armY + 'px'
+})
+
+document.addEventListener('mouseup', () => { draggingArm = false })
+
+// Init
+armImg.src = SPRITES.raised
+armEl.style.left = armX + 'px'
+armEl.style.top  = armY + 'px'
+recalc()
+</script>
+</body>
+</html>
